@@ -1,0 +1,269 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ──────────────────────────────────────────────
+
+enum Role {
+  PURCHASE
+  WAREHOUSE
+  TRANSPORT
+  ADMIN
+}
+
+enum RequestType {
+  PICKUP
+  DELIVERY
+}
+
+enum RequestStatus {
+  REQUESTED
+  ACCEPTED
+  REJECTED
+  CONSOLIDATED
+  VALIDATED
+  EXCEPTION
+  APPROVED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum TripStatus {
+  CONSOLIDATED
+  VALIDATED
+  EXCEPTION
+  APPROVED
+  DISPATCHED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum ExceptionType {
+  PRIORITY
+  UNDERUTILIZATION
+}
+
+enum ExceptionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ─── Master Data ────────────────────────────────────────
+
+model Route {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  source      String
+  destination String
+  priceJson   String   @default("{}") // JSON: {"1T":500,"3T":800,"5T":1200,"10T":2000}
+  isActive    Boolean  @default(true)
+  requests    DispatchRequest[]
+  trips       Trip[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Transporter {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  contact   String?
+  phone     String?
+  email     String?
+  address   String?
+  isActive  Boolean  @default(true)
+  vehicles  Vehicle[]
+  persons   TransporterPerson[]
+  users     User[]
+  requests  DispatchRequest[]
+  trips     Trip[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model TransporterPerson {
+  id            String      @id @default(uuid())
+  name          String
+  role          String?     @default("Driver") // Driver, Dispatcher, Manager
+  phone         String?
+  email         String?
+  transporterId String
+  transporter   Transporter @relation(fields: [transporterId], references: [id], onDelete: Cascade)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+}
+
+model VehicleType {
+  id       String    @id @default(uuid())
+  label    String    // "1T", "3T", "5T", "10T" (Non-unique to allow different capacities for same category)
+  capacity Float     // in metric tons
+  vehicles Vehicle[]
+  requests DispatchRequest[]
+  trips    Trip[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Vehicle {
+  id              String      @id @default(uuid())
+  number          String      @unique // "DL-01-AB-1234"
+  make            String?     // e.g. "Tata"
+  model           String?
+  driverName      String?
+  driverPhone     String?
+  transporterId   String
+  transporter     Transporter @relation(fields: [transporterId], references: [id])
+  vehicleTypeId   String
+  vehicleType     VehicleType @relation(fields: [vehicleTypeId], references: [id])
+  isActive        Boolean     @default(true)
+  trips           Trip[]
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+}
+
+model Vendor {
+  id         String   @id @default(uuid())
+  name       String
+  code       String?  @unique
+  address    String
+  city       String
+  location   String?  // Zone or area
+  contact    String?
+  email      String?
+  isActive   Boolean  @default(true)
+  requests   DispatchRequest[]
+  deliveries Delivery[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// ─── Users ──────────────────────────────────────────────
+
+model User {
+  id            String          @id @default(uuid())
+  name          String
+  email         String          @unique
+  password      String
+  role          Role            @default(PURCHASE)
+  transporterId String?
+  transporter   Transporter?    @relation(fields: [transporterId], references: [id])
+  requests      DispatchRequest[]
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+}
+
+// ─── Core Workflow ──────────────────────────────────────
+
+model DispatchRequest {
+  id              String        @id @default(uuid())
+  requestNumber   String        @unique // REQ-001
+  requestType     RequestType   @default(PICKUP)
+  userId          String
+  user            User          @relation(fields: [userId], references: [id])
+  vendorId        String
+  vendor          Vendor        @relation(fields: [vendorId], references: [id])
+  transporterId   String
+  transporter     Transporter   @relation(fields: [transporterId], references: [id])
+  routeId         String
+  route           Route         @relation(fields: [routeId], references: [id])
+  vehicleTypeId   String
+  vehicleType     VehicleType   @relation(fields: [vehicleTypeId], references: [id])
+  weight          Float         // in metric tons
+  overDimensional Boolean       @default(false)
+  notes           String?
+  status          RequestStatus @default(REQUESTED)
+  rejectedReason  String?
+  tripStop        TripStop?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+}
+
+model Trip {
+  id              String     @id @default(uuid())
+  tripNumber      String     @unique // TRIP-001
+  transporterId   String
+  transporter     Transporter @relation(fields: [transporterId], references: [id])
+  routeId         String
+  route           Route      @relation(fields: [routeId], references: [id])
+  vehicleTypeId   String
+  vehicleType     VehicleType @relation(fields: [vehicleTypeId], references: [id])
+  vehicleId       String?
+  vehicle         Vehicle?   @relation(fields: [vehicleId], references: [id])
+  totalWeight     Float      @default(0)
+  vehicleCapacity Float      @default(0)
+  utilization     Float?     // percentage 0-100
+  estimatedCost   Float?
+  actualCost      Float?
+  status          TripStatus @default(CONSOLIDATED)
+  approvedBy      String?
+  approvedAt      DateTime?
+  dispatchedAt    DateTime?
+  completedAt     DateTime?
+  stops           TripStop[]
+  exceptions      Exception[]
+  penalties       Penalty[]
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+}
+
+model TripStop {
+  id        String          @id @default(uuid())
+  tripId    String
+  trip      Trip            @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  requestId String          @unique
+  request   DispatchRequest @relation(fields: [requestId], references: [id])
+  sequence  Int
+  delivery  Delivery?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+}
+
+model Delivery {
+  id           String   @id @default(uuid())
+  tripStopId   String   @unique
+  tripStop     TripStop @relation(fields: [tripStopId], references: [id], onDelete: Cascade)
+  vendorId     String
+  vendor       Vendor   @relation(fields: [vendorId], references: [id])
+  deliveredQty Float
+  deliveredAt  DateTime @default(now())
+  receivedBy   String?
+  proofImage   String?  // file path
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+// ─── Exceptions & Penalties ─────────────────────────────
+
+model Exception {
+  id          String          @id @default(uuid())
+  tripId      String
+  trip        Trip            @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  type        ExceptionType
+  reason      String
+  status      ExceptionStatus @default(PENDING)
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  reviewNotes String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+}
+
+model Penalty {
+  id         String   @id @default(uuid())
+  tripId     String
+  trip       Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  amount     Float
+  reason     String
+  proofImage String?  // file path
+  addedBy    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
